@@ -1,0 +1,4 @@
+mavero.db
+static/uploads/
+.env
+__pycache__/
