@@ -326,54 +326,89 @@ def google_login():
             "response_type":"code","scope":"openid email profile","state":state,
             "prompt":"select_account"}
     return redirect(GOOGLE_AUTH_URL+"?"+urlencode(params))
-
 @app.route("/auth/google/callback")
 def google_callback():
     if request.args.get("error"):
         flash("Вход через Google отменён или не выполнен.")
         return redirect(url_for("login"))
-    code=request.args.get("code","")
-    state=request.args.get("state","")
-    expected=session.pop("google_oauth_state",None)        
-    token_response.raise_for_status()
-    token_response=requests.post(GOOGLE_TOKEN_URL,data={
-            "code":code,"client_id":GOOGLE_CLIENT_ID,
-            "client_secret":GOOGLE_CLIENT_SECRET,"redirect_uri":GOOGLE_REDIRECT_URI,
-            "grant_type":"authorization_code"},timeout=15)
-        if token_response.status_code >= 400:
-    app.logger.error("Google token endpoint returned %s: %s",
-                     token_response.status_code, token_response.text[:1000])
-     token_response.raise_for_status()
-        id_token=token_response.json().get("id_token")
-        if not id_token: raise ValueError("Google не вернул ID token")
-        info_response=requests.get(GOOGLE_TOKENINFO_URL,params={"id_token":id_token},timeout=15)
+
+    code = request.args.get("code", "")
+    state = request.args.get("state", "")
+    expected = session.pop("google_oauth_state", None)
+
+    if not code or not expected or not secrets.compare_digest(state, expected):
+        flash("Проверка безопасности Google не пройдена. Попробуйте ещё раз.")
+        return redirect(url_for("login"))
+
+    next_url = safe_next_url(session.pop("google_oauth_next", None))
+
+    try:
+        token_response = requests.post(GOOGLE_TOKEN_URL, data={
+            "code": code,
+            "client_id": GOOGLE_CLIENT_ID,
+            "client_secret": GOOGLE_CLIENT_SECRET,
+            "redirect_uri": GOOGLE_REDIRECT_URI,
+            "grant_type": "authorization_code"
+        }, timeout=15)
+
+        token_response.raise_for_status()
+        id_token = token_response.json().get("id_token")
+
+        if not id_token:
+            raise ValueError("Google не вернул ID token")
+
+        info_response = requests.get(
+            GOOGLE_TOKENINFO_URL,
+            params={"id_token": id_token},
+            timeout=15
+        )
         info_response.raise_for_status()
-        info=info_response.json()
-        if info.get("aud") != GOOGLE_CLIENT_ID or info.get("iss") not in ("accounts.google.com","https://accounts.google.com"):
+        info = info_response.json()
+
+        if info.get("aud") != GOOGLE_CLIENT_ID or info.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
             raise ValueError("Некорректный токен Google")
-        if int(info.get("exp","0")) <= int(time.time()) or info.get("email_verified") not in ("true",True):
+
+        if int(info.get("exp", "0")) <= int(time.time()) or info.get("email_verified") not in ("true", True):
             raise ValueError("Почта Google не подтверждена или токен истёк")
-        email=info.get("email","").strip().lower()
-        sub=info.get("sub","")
-        if not email or not sub: raise ValueError("Google не передал email или sub")
-        c=conn()
-        user=c.execute("SELECT * FROM users WHERE google_sub=?",(sub,)).fetchone()
+
+        email = info.get("email", "").strip().lower()
+        sub = info.get("sub", "")
+
+        if not email or not sub:
+            raise ValueError("Google не передал email или sub")
+
+        c = conn()
+        user = c.execute("SELECT * FROM users WHERE google_sub=?", (sub,)).fetchone()
+
         if not user:
-            user=c.execute("SELECT * FROM users WHERE email=?",(email,)).fetchone()
+            user = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+
             if user:
                 if user["google_sub"] and user["google_sub"] != sub:
                     c.close()
                     raise ValueError("Email связан с другим Google-аккаунтом")
-                c.execute("UPDATE users SET google_sub=?, verified=1 WHERE id=?",(sub,user["id"]))
-                user=c.execute("SELECT * FROM users WHERE id=?",(user["id"],)).fetchone()
+
+                c.execute("UPDATE users SET google_sub=?, verified=1 WHERE id=?", (sub, user["id"]))
+                user = c.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             else:
-                cur=c.execute("INSERT INTO users(email,password,verified,google_sub) VALUES(?,NULL,1,?)",(email,sub))
-                user=c.execute("SELECT * FROM users WHERE id=?",(cur.lastrowid,)).fetchone()
-        c.commit(); c.close()
+                cur = c.execute(
+                    "INSERT INTO users(email,password,verified,google_sub) VALUES(?,NULL,1,?)",
+                    (email, sub)
+                )
+                user = c.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone()
+
+        c.commit()
+        c.close()
+
         session.clear()
-        session["uid"]=user["id"]; session["email"]=user["email"]
-        if is_owner_email(user["email"]): session["owner"]=True
+        session["uid"] = user["id"]
+        session["email"] = user["email"]
+
+        if is_owner_email(user["email"]):
+            session["owner"] = True
+
         return redirect(next_url)
+
     except Exception:
         app.logger.exception("Google OAuth callback failed")
         flash("Не удалось завершить вход через Google. Проверьте OAuth-настройки и попробуйте снова.")
