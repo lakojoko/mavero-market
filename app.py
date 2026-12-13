@@ -344,7 +344,10 @@ def google_callback():
             "code":code,"client_id":GOOGLE_CLIENT_ID,
             "client_secret":GOOGLE_CLIENT_SECRET,"redirect_uri":GOOGLE_REDIRECT_URI,
             "grant_type":"authorization_code"},timeout=15)
-        token_response.raise_for_status()
+        if token_response.status_code >= 400:
+    app.logger.error("Google token endpoint returned %s: %s",
+                     token_response.status_code, token_response.text[:1000])
+     token_response.raise_for_status()
         id_token=token_response.json().get("id_token")
         if not id_token: raise ValueError("Google не вернул ID token")
         info_response=requests.get(GOOGLE_TOKENINFO_URL,params={"id_token":id_token},timeout=15)
