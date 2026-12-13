@@ -334,14 +334,7 @@ def google_callback():
         return redirect(url_for("login"))
     code=request.args.get("code","")
     state=request.args.get("state","")
-    expected=session.pop("google_oauth_state",None)
-        if token_response.status_code >= 400:
-        app.logger.error(
-            "Google token endpoint returned %s: %s",
-            token_response.status_code,
-            token_response.text[:1000]
-        )
-
+    expected=session.pop("google_oauth_state",None)        
     token_response.raise_for_status()
         token_response=requests.post(GOOGLE_TOKEN_URL,data={
             "code":code,"client_id":GOOGLE_CLIENT_ID,
