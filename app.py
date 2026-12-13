@@ -71,6 +71,18 @@ def game_icon(game):
 def is_owner_email(email):
     return bool(OWNER_EMAIL and (email or "").strip().lower() == OWNER_EMAIL)
 
+def assign_public_id(c, user_id, email):
+    """Owner gets reserved ID 1; everyone else gets a unique six-digit public ID."""
+    if is_owner_email(email):
+        public_id = 1
+    else:
+        while True:
+            public_id = secrets.randbelow(900000) + 100000
+            if not c.execute("SELECT 1 FROM users WHERE public_id=? AND id<>?", (public_id, user_id)).fetchone():
+                break
+    c.execute("UPDATE users SET public_id=? WHERE id=?", (public_id, user_id))
+    return public_id
+
 def chat_name_html(row):
     from markupsafe import escape
     email = str(row["email"] or "")
@@ -108,14 +120,20 @@ def init_db():
     if "avatar" not in cols: c.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
     if "balance" not in cols: c.execute("ALTER TABLE users ADD COLUMN balance REAL DEFAULT 0")
     if "public_id" not in cols: c.execute("ALTER TABLE users ADD COLUMN public_id INTEGER")
-    # У владельца публичный ID всегда 1; остальным назначаются уникальные 1–6 цифр.
+    # Только владелец получает ID 1. Остальные получают уникальные случайные 6 цифр.
     owner_row=c.execute("SELECT id FROM users WHERE lower(email)=lower(?)",(OWNER_EMAIL,)).fetchone() if OWNER_EMAIL else None
-    if owner_row: c.execute("UPDATE users SET public_id=1 WHERE id=?",(owner_row["id"],))
-    for urow in c.execute("SELECT id FROM users WHERE public_id IS NULL OR public_id=1 AND id<>?",(owner_row["id"] if owner_row else -1,)).fetchall():
-        while True:
-            candidate=secrets.randbelow(999999)+1
-            if candidate != 1 and not c.execute("SELECT 1 FROM users WHERE public_id=?",(candidate,)).fetchone(): break
-        c.execute("UPDATE users SET public_id=? WHERE id=?",(candidate,urow["id"]))
+    # Сначала освобождаем ID 1, чтобы миграция не конфликтовала с UNIQUE-индексом.
+    if owner_row:
+        for other in c.execute("SELECT id,email FROM users WHERE public_id=1 AND id<>?",(owner_row["id"],)).fetchall():
+            assign_public_id(c,other["id"],other["email"])
+        c.execute("UPDATE users SET public_id=1 WHERE id=?",(owner_row["id"],))
+    for urow in c.execute("SELECT id,email,public_id FROM users ORDER BY id").fetchall():
+        if owner_row and urow["id"] == owner_row["id"]: continue
+        pid=urow["public_id"]
+        valid = pid is not None and 100000 <= int(pid) <= 999999
+        duplicate = valid and c.execute("SELECT 1 FROM users WHERE public_id=? AND id<>?",(pid,urow["id"])).fetchone()
+        if not valid or duplicate:
+            assign_public_id(c,urow["id"],urow["email"])
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_public_id ON users(public_id)")
     wallet_cols=[r["name"] for r in c.execute("PRAGMA table_info(wallet_requests)").fetchall()]
     if "tx_hash" not in wallet_cols: c.execute("ALTER TABLE wallet_requests ADD COLUMN tx_hash TEXT")
@@ -302,7 +320,8 @@ def register():
                     if old:
                         c.execute("UPDATE users SET password=? WHERE email=?",(generate_password_hash(password),email))
                     else:
-                        c.execute("INSERT INTO users(email,password) VALUES(?,?)",(email,generate_password_hash(password)))
+                        cur=c.execute("INSERT INTO users(email,password) VALUES(?,?)",(email,generate_password_hash(password)))
+                        assign_public_id(c,cur.lastrowid,email)
                     c.execute("INSERT OR REPLACE INTO codes(email,code,expires) VALUES(?,?,?)",(email,code,int(time.time())+600)); c.commit(); c.close()
                     try: send_code(email,code)
                     except Exception as e:
@@ -414,6 +433,7 @@ def google_callback():
                 user=c.execute("SELECT * FROM users WHERE id=?",(user["id"],)).fetchone()
             else:
                 cur=c.execute("INSERT INTO users(email,password,verified,google_sub) VALUES(?,NULL,1,?)",(email,sub))
+                assign_public_id(c,cur.lastrowid,email)
                 user=c.execute("SELECT * FROM users WHERE id=?",(cur.lastrowid,)).fetchone()
         c.commit(); c.close()
         session.clear()
@@ -830,11 +850,11 @@ def owner_balance():
             flash("Укажи корректный ID и сумму.")
         else:
             c=conn(); c.execute("BEGIN IMMEDIATE")
-            user=c.execute("SELECT id,email,nickname FROM users WHERE public_id=?",(public_id,)).fetchone()
+            user=c.execute("SELECT id,email,nickname,public_id FROM users WHERE public_id=?",(public_id,)).fetchone()
             if user:
                 c.execute("UPDATE users SET balance=COALESCE(balance,0)+? WHERE id=?",(amount,user["id"]))
                 c.execute("INSERT INTO wallet_requests(user_id,request_type,amount,method,details,status,credited_amount) VALUES(?,?,?,?,?,?,?)",(user["id"],"Пополнение","%s" % amount,"Ручное начисление", "Начислено владельцем", "Подтверждено",amount))
-                c.commit(); c.close(); flash(f"Начислено {amount:g} ₽ пользователю #{public_id}.")
+                c.commit(); c.close(); flash(f"Начислено {amount:g} ₽ пользователю #{user['public_id'] or user['id']} ({user['email']}).")
             else:
                 c.rollback(); c.close(); flash("Пользователь с таким публичным ID не найден.")
         return redirect(url_for("owner_balance"))
@@ -843,8 +863,8 @@ def owner_balance():
 @app.route("/owner/users")
 @owner_required
 def owner_users():
-    c=conn(); rows=c.execute("SELECT id,email,nickname,created,verified FROM users ORDER BY id DESC LIMIT 300").fetchall(); c.close()
-    html=''.join(f'<div class="wallet-row"><b>#{r["id"]} · {r["nickname"] or "Без ника"}</b><span>{"Почта подтверждена" if r["verified"] else "Не подтверждена"}</span><small>{r["email"]} · {r["created"]}</small><a class="accent" href="/owner/user/{r["id"]}">Открыть профиль и переписки →</a></div>' for r in rows) or '<p class="muted">Пользователей пока нет.</p>'
+    c=conn(); rows=c.execute("SELECT id,email,nickname,created,verified,public_id FROM users ORDER BY id DESC LIMIT 300").fetchall(); c.close()
+    html=''.join(f'<div class="wallet-row"><b>ID {r["public_id"] or "—"} · {r["nickname"] or "Без ника"}</b><span>{"Почта подтверждена" if r["verified"] else "Не подтверждена"}</span><small>{r["email"]} · {r["created"]}</small><a class="accent" href="/owner/user/{r["id"]}">Открыть профиль и переписки →</a></div>' for r in rows) or '<p class="muted">Пользователей пока нет.</p>'
     return page("Пользователи",f'<div class="box"><h1>Пользователи</h1>{html}<a class="accent" href="/owner/dashboard">← Панель владельца</a></div>')
 
 @app.route("/owner/user/<int:user_id>")
@@ -956,14 +976,36 @@ def admin_login():
         flash("Неверная администраторская почта или ключ.")
     return page("Админ-вход",'<div class="box"><h1>Вход администратора</h1><p class="muted">Используйте выделенную почту администратора и секретный ключ вместо пароля.</p><form method="post"><label>Почта администратора</label><input name="email" type="email" required><label>Ключ администратора</label><input name="key" type="password" required><button class="btn">Войти в админ-панель</button></form></div>')
 
+@app.route("/admin/balance",methods=["GET","POST"])
+@admin_required
+def admin_balance():
+    if request.method=="POST":
+        try:
+            public_id=int(request.form.get("public_id","0")); amount=float(request.form.get("amount","0"))
+        except (TypeError,ValueError):
+            public_id=0; amount=0
+        if public_id<=0 or amount<=0 or amount>10000000:
+            flash("Укажи корректный ID и сумму.")
+        else:
+            c=conn(); c.execute("BEGIN IMMEDIATE")
+            user=c.execute("SELECT id,email,nickname,public_id FROM users WHERE public_id=?",(public_id,)).fetchone()
+            if user:
+                c.execute("UPDATE users SET balance=COALESCE(balance,0)+? WHERE id=?",(amount,user["id"]))
+                c.execute("INSERT INTO wallet_requests(user_id,request_type,amount,method,details,status,credited_amount) VALUES(?,?,?,?,?,?,?)",(user["id"],"Пополнение",amount,"Ручное начисление из админки","Начислено администратором","Подтверждено",amount))
+                c.commit(); c.close(); flash(f"Начислено {amount:g} ₽ пользователю #{user['public_id'] or user['id']} ({user['email']}).")
+            else:
+                c.rollback(); c.close(); flash("Пользователь с таким ID не найден.")
+        return redirect(url_for("admin_balance"))
+    return page("Пополнение баланса",'<div class="box" style="max-width:620px"><h1>Ручное пополнение баланса</h1><p class="muted">Чтобы пополнить себя, укажи свой ID: 1. Для другого пользователя — его публичный ID.</p><form method="post"><label>Публичный ID</label><input name="public_id" type="number" min="1" max="999999" value="1" required><label>Сумма, ₽</label><input name="amount" type="number" min="0.01" step="0.01" required><button class="btn">Начислить баланс</button></form><a class="accent" href="/admin/panel">← В админ-панель</a></div>')
+
 @app.route("/admin/panel")
 @admin_required
 def admin_panel():
-    c=conn(); users=c.execute("SELECT id,email,verified,created FROM users ORDER BY id DESC").fetchall(); ads=c.execute("SELECT * FROM listings ORDER BY id DESC").fetchall(); tickets=c.execute("SELECT tickets.*,users.email FROM tickets JOIN users ON users.id=tickets.user_id ORDER BY tickets.id DESC").fetchall(); c.close()
-    ur="".join(f'<tr><td>{u["id"]}</td><td>{u["email"]}</td><td>{ "Да" if u["verified"] else "Нет"}</td></tr>' for u in users) or '<tr><td colspan="3">Пользователей пока нет</td></tr>'
+    c=conn(); users=c.execute("SELECT id,email,verified,created,public_id FROM users ORDER BY id DESC").fetchall(); ads=c.execute("SELECT * FROM listings ORDER BY id DESC").fetchall(); tickets=c.execute("SELECT tickets.*,users.email FROM tickets JOIN users ON users.id=tickets.user_id ORDER BY tickets.id DESC").fetchall(); c.close()
+    ur="".join(f'<tr><td>{u["public_id"] or "—"}</td><td>{u["email"]}</td><td>{ "Да" if u["verified"] else "Нет"}</td></tr>' for u in users) or '<tr><td colspan="3">Пользователей пока нет</td></tr>'
     ar="".join(f'<tr><td>{p["id"]}</td><td>{p["title"]}</td><td>{p["game"]}/{p["kind"]}</td><td>{p["status"]}</td><td><form method="post" action="/admin/listing/{p["id"]}"><button class="btn" name="status" value="Одобрено">Одобрить</button> <button class="btn btn2" name="status" value="Отклонено">Отклонить</button></form></td></tr>' for p in ads) or '<tr><td colspan="5">Объявлений пока нет</td></tr>'
     tr="".join(f'<tr><td>#{t["id"]}</td><td>{t["email"]}</td><td>{t["subject"]}: {t["message"]}</td><td>{t["status"]}</td></tr>' for t in tickets) or '<tr><td colspan="4">Обращений пока нет</td></tr>'
-    return page("Админ-панель",f'<div class="box"><h1>Админ-панель MAVERO</h1><p><a class="btn btn2" href="/admin/logout">Выйти из админки</a></p><h2>Пользователи</h2><table><tr><th>ID</th><th>Почта</th><th>Подтверждена</th></tr>{ur}</table><h2>Объявления — модерация</h2><table><tr><th>ID</th><th>Название</th><th>Категория</th><th>Статус</th><th>Действие</th></tr>{ar}</table><h2>Обращения поддержки</h2><table><tr><th>ID</th><th>Пользователь</th><th>Текст</th><th>Статус</th></tr>{tr}</table></div>')
+    return page("Админ-панель",f'<div class="box"><h1>Админ-панель MAVERO</h1><p><a class="btn" href="/admin/balance">➕ Пополнить баланс</a> <a class="btn btn2" href="/admin/logout">Выйти из админки</a></p><h2>Пользователи</h2><table><tr><th>Публичный ID</th><th>Почта</th><th>Подтверждена</th></tr>{ur}</table><h2>Объявления — модерация</h2><table><tr><th>ID</th><th>Название</th><th>Категория</th><th>Статус</th><th>Действие</th></tr>{ar}</table><h2>Обращения поддержки</h2><table><tr><th>ID</th><th>Пользователь</th><th>Текст</th><th>Статус</th></tr>{tr}</table></div>')
 
 @app.route("/admin/listing/<int:lid>",methods=["POST"])
 @admin_required
