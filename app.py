@@ -32,15 +32,21 @@ UPLOAD_DIR = os.path.join(BASE, "static", "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 CATEGORIES = {
- "Steam": ["Аккаунты", "Игры", "Ключи", "Предметы", "Услуги"],
- "Epic Games": ["Аккаунты", "Игры", "Ключи", "Услуги"],
- "Standoff 2": ["Аккаунты", "Голда", "Скины", "Услуги"],
- "PUBG": ["Аккаунты", "UC", "Скины", "Услуги"],
- "Black Russia": ["Аккаунты", "Игровая валюта", "Предметы", "Услуги"],
- "Pompeii": ["Аккаунты", "Игровая валюта", "Предметы", "Услуги"],
- "Minecraft": ["Аккаунты", "Лицензии", "Сервера", "FunTime", "Spacetime", "ReallyWorld", "HolyWorld", "BlockCrash", "MineBlaze", "Валюта", "Верты", "Привилегии", "Предметы", "Донат", "Ключи", "Скины", "Плащи", "Коды", "Услуги", "Game Pass", "Конфиги", "Гайды", "Ресурс-паки", "Twitch Drops", "Онлайн-активации", "Прочее"],
- "Roblox": ["Аккаунты", "Robux", "Предметы", "Услуги"],
- "Telegram": ["Аккаунты", "NFT-подарки", "NFT-имена", "Подарки", "Услуги"],
+ "Steam": ["Аккаунты", "Игры", "Ключи", "Предметы", "Скины", "Предметы CS2", "Услуги", "Подарки", "Пополнение кошелька"],
+ "Epic Games": ["Аккаунты", "Игры", "Ключи", "Предметы", "V-Bucks", "Услуги", "Подарки"],
+ "Counter-Strike 2": ["Аккаунты", "Prime", "Скины", "Ножи", "Перчатки", "Кейсы", "Услуги", "Буст", "Прочее"],
+ "Dota 2": ["Аккаунты", "Immortal-предметы", "Скины", "Арканы", "Буст рейтинга", "Услуги", "Прочее"],
+ "Valorant": ["Аккаунты", "VP", "Скины", "Ножи", "Ранг", "Услуги", "Прочее"],
+ "Genshin Impact": ["Аккаунты", "Примогемы", "Кристаллы", "Услуги", "Прокачка", "Прочее"],
+ "World of Warcraft": ["Аккаунты", "Золото", "Услуги", "Буст", "Предметы", "Прочее"],
+ "Discord": ["Аккаунты", "Nitro", "Бусты сервера", "Украшения", "Услуги", "Прочее"],
+ "Standoff 2": ["Аккаунты", "Голда", "Скины", "Ножи", "Перчатки", "Услуги", "Буст", "Кланы", "Прочее"],
+ "PUBG": ["Аккаунты", "UC", "Скины", "Предметы", "Услуги", "Буст", "Прочее"],
+ "Black Russia": ["Аккаунты", "Игровая валюта", "Голда", "Предметы", "Имущество", "Автомобили", "Донат", "Услуги", "Прочее"],
+ "Pompeii": ["Аккаунты", "Игровая валюта", "Предметы", "Имущество", "Донат", "Услуги", "Прочее"],
+ "Minecraft": ["Аккаунты", "Лицензии", "Сервера", "Java Edition", "Bedrock Edition", "FunTime", "Spacetime", "ReallyWorld", "HolyWorld", "BlockCrash", "MineBlaze", "SunRise", "DexLand", "Cristalix", "Валюта", "Верты", "Привилегии", "Предметы", "Донат", "Ключи", "Скины", "Плащи", "Коды", "Услуги", "Game Pass", "Конфиги", "Гайды", "Ресурс-паки", "Twitch Drops", "Онлайн-активации", "Прочее"],
+ "Roblox": ["Аккаунты", "Robux", "Предметы", "Blox Fruits", "Adopt Me", "Grow a Garden", "Pet Simulator 99", "Услуги", "Прочее"],
+ "Telegram": ["Аккаунты", "NFT-подарки", "NFT-имена", "Подарки", "Звёзды", "Premium", "Юзернеймы", "Каналы", "Услуги", "Прочее"],
 }
 # Компактные текстовые логотипы-плашки: не подменяют официальные логотипы брендов.
 ICONS = {"Steam":"steam", "Epic Games":"epic", "Standoff 2":"standoff", "PUBG":"pubg", "Black Russia":"blackrussia", "Pompeii":"pompeii", "Minecraft":"minecraft", "Roblox":"roblox", "Telegram":"telegram"}
@@ -101,6 +107,16 @@ def init_db():
     if "nickname" not in cols: c.execute("ALTER TABLE users ADD COLUMN nickname TEXT")
     if "avatar" not in cols: c.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
     if "balance" not in cols: c.execute("ALTER TABLE users ADD COLUMN balance REAL DEFAULT 0")
+    if "public_id" not in cols: c.execute("ALTER TABLE users ADD COLUMN public_id INTEGER")
+    # У владельца публичный ID всегда 1; остальным назначаются уникальные 1–6 цифр.
+    owner_row=c.execute("SELECT id FROM users WHERE lower(email)=lower(?)",(OWNER_EMAIL,)).fetchone() if OWNER_EMAIL else None
+    if owner_row: c.execute("UPDATE users SET public_id=1 WHERE id=?",(owner_row["id"],))
+    for urow in c.execute("SELECT id FROM users WHERE public_id IS NULL OR public_id=1 AND id<>?",(owner_row["id"] if owner_row else -1,)).fetchall():
+        while True:
+            candidate=secrets.randbelow(999999)+1
+            if candidate != 1 and not c.execute("SELECT 1 FROM users WHERE public_id=?",(candidate,)).fetchone(): break
+        c.execute("UPDATE users SET public_id=? WHERE id=?",(candidate,urow["id"]))
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_public_id ON users(public_id)")
     wallet_cols=[r["name"] for r in c.execute("PRAGMA table_info(wallet_requests)").fetchall()]
     if "tx_hash" not in wallet_cols: c.execute("ALTER TABLE wallet_requests ADD COLUMN tx_hash TEXT")
     if "credited_amount" not in wallet_cols: c.execute("ALTER TABLE wallet_requests ADD COLUMN credited_amount REAL")
@@ -139,10 +155,11 @@ input,textarea,select{width:100%;padding:14px;margin:7px 0 15px;background:#1011
 .inline-form{display:inline-block;margin:4px 6px 4px 0}.inline-form .btn{padding:9px 13px;font-size:12px}.owner-wallet-row{align-items:flex-start}.chat-compose button:disabled{opacity:.55;cursor:wait}.chat-login-note{padding:18px 22px}.head-chat:hover svg{stroke:#fff}
 @media(max-width:760px){.profile-grid{grid-template-columns:1fr}.wallet-actions{grid-template-columns:1fr}.chat-heading{padding:18px;align-items:flex-start;flex-direction:column}.chat-stream{height:60vh;min-height:340px;padding:14px}.chat-compose{padding:12px;flex-direction:column}.chat-compose button{min-height:48px}.chat-footer{padding:10px 14px;flex-direction:column}.chat-avatar{width:34px;height:34px;flex-basis:34px}.chat-top{align-items:flex-start}.chat-top time{font-size:10px}.promo-activate>div{flex-direction:column}}
 
+.payment-requisite{padding:16px;margin:12px 0;background:#17181e;border:1px solid #3a3b43;border-radius:12px;display:flex;flex-direction:column;gap:7px}.payment-requisite small{color:#a5a6ae}.payment-requisite b{font-size:18px;color:#ffad55}.payment-requisite+form{margin-top:16px}
 """
 PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101115"><title>{{title}} — MAVERO</title><style>{{css}}</style></head><body>
 <header><a class="logo" href="/">MAVERO<b>.</b></a><form class="search" action="/search"><input name="q" placeholder="Найти игру, аккаунт или товар..." value="{{q}}"></form><a class="head-chat" href="/chats" title="Общий чат" aria-label="Общий чат"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.4A2.5 2.5 0 0 1 4 13.5z"/></svg></a><a href="https://t.me/MaveroSupport" class="head-support" title="Поддержка в Telegram" target="_blank" rel="noopener">Поддержка</a>{% if uid %}<a class="head-profile" href="/profile" title="Мой профиль">{% if avatar %}<img src="{{avatar}}" alt="Аватар">{% else %}<span class="avatar-fallback">◉</span>{% endif %}<b>{% if owner %}<span class="owner-prefix">{{owner_prefix}}</span>{% endif %}{{nickname or user}}</b></a>{% else %}<a class="btn head-login" href="/login">Войти</a>{% endif %}</header>
-<div class="wrap"><div class="layout"><main>{% for m in get_flashed_messages() %}<div class="notice">{{m}}</div>{% endfor %}{{body|safe}}</main></div></div><footer>MAVERO MARKET · V7.7 OWNER PANEL BETA</footer></body></html>"""
+<div class="wrap"><div class="layout"><main>{% for m in get_flashed_messages() %}<div class="notice">{{m}}</div>{% endfor %}{{body|safe}}</main></div></div><footer>MAVERO MARKET · V8</footer></body></html>"""
 
 def page(title, body, q=""):
     user_data=None
@@ -225,18 +242,33 @@ def game(game):
 def browse(game,kind):
     if game not in CATEGORIES or kind not in CATEGORIES[game]: abort(404)
     sort=request.args.get("sort","new")
-    min_price=request.args.get("min","",type=str).strip(); max_price=request.args.get("max","",type=str).strip()
+    min_price=request.args.get("min", "").strip(); max_price=request.args.get("max", "").strip()
+    q=request.args.get("q", "").strip()[:100]
+    server=request.args.get("server", "").strip()[:80]
     order_sql={"new":"id DESC","old":"id ASC","cheap":"price ASC,id DESC","expensive":"price DESC,id DESC"}.get(sort,"id DESC")
     clauses=["game=?","kind=?","status='Одобрено'"]; params=[game,kind]
     try:
         if min_price: clauses.append("price>=?"); params.append(max(0,int(min_price)))
         if max_price: clauses.append("price<=?"); params.append(max(0,int(max_price)))
-    except ValueError:
-        min_price=max_price=""
+    except ValueError: min_price=max_price=""
+    if q:
+        clauses.append("(title LIKE ? OR description LIKE ?)"); params.extend([f"%{q}%",f"%{q}%"])
+    if server:
+        clauses.append("(title LIKE ? OR description LIKE ?)"); params.extend([f"%{server}%",f"%{server}%"])
     c=conn(); ps=c.execute("SELECT * FROM listings WHERE "+" AND ".join(clauses)+" ORDER BY "+order_sql,params).fetchall(); c.close()
-    cards="".join(f'<a class="card product" href="/listing/{p["id"]}"><div class="pic">{game_icon(game)}</div><h3>{p["title"]}</h3><p class="muted">Продавец #{p["user_id"]}</p><span class="price">{p["price"]} ₽</span></a>' for p in ps) or '<div class="card box"><h3>Пока нет объявлений</h3><p class="muted">В этой категории ещё нет опубликованных предложений. Загляни позже.</p></div>'
+    cards="".join(f'<a class="card product" href="/listing/{p["id"]}"><div class="pic">{game_icon(game)}</div><h3>{p["title"]}</h3><p class="muted">{p["description"][:150]}</p><p class="muted">Продавец #{p["user_id"]}</p><span class="price">{p["price"]} ₽</span></a>' for p in ps) or '<div class="card box"><h3>Пока нет объявлений</h3><p class="muted">Подходящих предложений не найдено.</p></div>'
     sell=f'<p><a class="btn" href="/sell/{game}/{kind}">＋ Разместить объявление</a></p>' if session.get("uid") else '<p class="muted"><a class="accent" href="/login">Войди</a>, чтобы разместить объявление.</p>'
-    return page(kind,f'<div class="eyebrow"><a href="/catalog">Каталог</a> / <a href="/game/{game}">{game}</a> / {kind}</div><h1>{kind} — {game}</h1><p class="muted">Все предложения в выбранной категории.</p><form method="get" class="box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><label>Сортировка<select name="sort"><option value="new" {"selected" if sort=="new" else ""}>Сначала новые</option><option value="old" {"selected" if sort=="old" else ""}>Сначала старые</option><option value="cheap" {"selected" if sort=="cheap" else ""}>Сначала дешевле</option><option value="expensive" {"selected" if sort=="expensive" else ""}>Сначала дороже</option></select></label><label>Цена от<input name="min" type="number" min="0" value="{min_price}" placeholder="0"></label><label>Цена до<input name="max" type="number" min="0" value="{max_price}" placeholder="без лимита"></label><button class="btn">Применить</button></form>{sell}<div class="grid">{cards}</div>')
+    server_options={"Minecraft":["Любой сервер","FunTime","Spacetime","ReallyWorld","HolyWorld","BlockCrash","MineBlaze","SunRise","DexLand","Cristalix","Hypixel","UniversCraft","ReallyWorld Lite","Vanilla","Anarchy"],"Black Russia":["Любой сервер"]+[f"Сервер {i}" for i in range(1,31)],"Pompeii":["Любой сервер"]+[f"Сервер {i}" for i in range(1,21)],"Standoff 2":["Любой сервер","Европа","Азия","Россия"],"PUBG":["Любой сервер","Европа","Азия","Северная Америка"],"Roblox":["Любой сервер"]}
+    if game in server_options:
+        opts="".join(f'<option value="{v}" {"selected" if server==v else ""}>{v}</option>' for v in server_options[game] if v=="Любой сервер" or v==server or v!="Любой сервер")
+        server_filter=f'<label>Сервер / проект<select name="server">{opts}</select></label>'
+        if server=="Любой сервер": server=""
+    else: server_filter=""
+    form=f'''<form method="get" class="box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+    <label>Поиск по названию и описанию<input name="q" value="{q}" placeholder="Что именно ищешь?"></label>{server_filter}
+    <label>Сортировка<select name="sort"><option value="new" {"selected" if sort=="new" else ""}>Сначала новые</option><option value="old" {"selected" if sort=="old" else ""}>Сначала старые</option><option value="cheap" {"selected" if sort=="cheap" else ""}>Сначала дешевле</option><option value="expensive" {"selected" if sort=="expensive" else ""}>Сначала дороже</option></select></label>
+    <label>Цена от<input name="min" type="number" min="0" value="{min_price}" placeholder="0"></label><label>Цена до<input name="max" type="number" min="0" value="{max_price}" placeholder="без лимита"></label><button class="btn">Найти</button><a class="btn btn2" href="/browse/{game}/{kind}">Сбросить</a></form>'''
+    return page(kind,f'<div class="eyebrow"><a href="/catalog">Каталог</a> / <a href="/game/{game}">{game}</a> / {kind}</div><h1>{kind} — {game}</h1><p class="muted">Поиск по названию и описанию, фильтры и сортировка предложений.</p>{form}{sell}<div class="grid">{cards}</div>')
 
 @app.route("/search")
 def search():
@@ -455,10 +487,10 @@ def profile():
     wallet_rows=''.join(f'<div class="wallet-row"><b>{w["request_type"]}</b><span>{w["amount"]:g} ₽ · {w["method"]}</span><small>{w["status"]} · {w["created"]}</small></div>' for w in wallet) or '<p class="muted">Заявок пока нет.</p>'
     owner_link=('<a class="profile-link owner-tools" href="/owner/dashboard">🛡 Панель владельца <span>Открыть →</span></a><a class="profile-link owner-tools" href="/owner/promos">🎟 Управление промокодами <span>→</span></a><a class="profile-link owner-tools" href="/owner/wallet">₽ Заявки кошелька <span>→</span></a>') if own else ''
     return page("Профиль",f'''<div class="profile-shell"><div class="profile-cover"><div class="eyebrow">ЛИЧНЫЙ КАБИНЕТ MAVERO</div><h1>Твой профиль</h1><p>Аккаунт, баланс и настройки.</p></div>
-    <div class="profile-grid"><section class="box profile-box"><div class="profile-id">{avatar_html}<div><h2>{escape(nick or email.split('@')[0])}</h2><p class="muted">{escape(email)}</p></div></div>
+    <div class="profile-grid"><section class="box profile-box"><div class="profile-id">{avatar_html}<div><h2>{escape(nick or email.split('@')[0])}</h2><p class="muted">{escape(email)} · ID: {u["public_id"] or u["id"]}</p></div></div>
     <form method="post" action="/profile" enctype="multipart/form-data">{(f'<label>Никнейм</label><input name="nickname" maxlength="24" value="" placeholder="Например, MAVERO_USER" required><small class="muted">{("Владельцу разрешён русский ник." if own else "Только английские буквы, цифры и _ (3–24 символа).")} Ник можно задать только один раз.</small>' if not nick else f'<label>Никнейм</label><div class="locked-nickname">{escape(nick)} <span>🔒 Не изменяется</span></div><small class="muted">Никнейм закреплён за аккаунтом. Можно менять только аватарку.</small>')}<label>Аватарка</label><input type="file" name="avatar" accept="image/png,image/jpeg,image/webp"><button class="btn">{('Создать ник и сохранить аватарку' if not nick else 'Сохранить аватарку')}</button></form>
     <div class="stats"><div class="stat">Объявления<strong>{listings}</strong></div><div class="stat">Обращения<strong>{tickets}</strong></div></div></section>
-    <section class="box wallet-box" id="wallet"><div class="eyebrow">КОШЕЛЁК MAVERO</div><div class="wallet-balance">{balance:.2f} ₽</div><p class="muted">Текущий внутренний баланс</p><div class="wallet-actions"><form method="post" action="/wallet/topup"><h3>Пополнить</h3><input type="number" name="amount" min="1" step="1" placeholder="Сумма в ₽ (эквивалент)" required><select name="method"><option value="СБП / RUB">СБП / рубли</option><option value="USDT">USDT</option><option value="TON">TON</option></select><input name="tx_hash" maxlength="160" placeholder="TX hash (обязательно для TON)"><input name="details" maxlength="180" placeholder="Комментарий (необязательно)"><div class="muted" style="font-size:12px;margin:6px 0">TON wallet: <b>UQCeeWRoT6Ji0rwJ5TsIfmK-IiwLO5cVeLPAOKXXDYpwkQHp</b><br>Переведи TON на этот адрес и укажи TX hash. Начисление — после ручной проверки.</div><button class="btn">Создать заявку</button></form><form method="post" action="/wallet/withdraw"><h3>Вывести</h3><input type="number" name="amount" min="1000" step="1" placeholder="От 1000 ₽ (эквивалент)" required><select name="method"><option value="RUB">На карту / рубли</option><option value="USDT">USDT</option><option value="TON">TON</option></select><input name="details" maxlength="180" placeholder="Реквизиты / кошелёк" required><button class="btn btn2">Запросить вывод</button><small class="muted">Минимальная сумма вывода — 1000 ₽ в эквиваленте.</small></form></div><div class="notice">Заявки пока только фиксируются в системе. Реальные платежи, автоматическое пополнение и выплаты ещё не подключены. Не отправляй здесь пароли или seed-фразы.</div><h3>История заявок</h3>{wallet_rows}</section></div>
+    <section class="box wallet-box" id="wallet"><div class="eyebrow">КОШЕЛЁК MAVERO</div><div class="wallet-balance">{balance:.2f} ₽</div><p class="muted">Текущий внутренний баланс</p><div class="wallet-actions"><form method="post" action="/wallet/topup"><h3>Пополнить</h3><input type="number" name="amount" min="1" step="1" placeholder="Сумма в ₽ (эквивалент)" required><select name="method"><option value="СБП / RUB">СБП / рубли</option><option value="USDT">USDT</option><option value="TON">TON</option></select><input name="details" maxlength="180" placeholder="Комментарий (необязательно)"><small class="muted">После нажатия откроются реквизиты выбранного способа оплаты.</small><button class="btn">Перейти к оплате</button></form><form method="post" action="/wallet/withdraw"><h3>Вывести</h3><input type="number" name="amount" min="1000" step="1" placeholder="От 1000 ₽ (эквивалент)" required><select name="method"><option value="RUB">На карту / рубли</option><option value="USDT">USDT</option><option value="TON">TON</option></select><input name="details" maxlength="180" placeholder="Реквизиты / кошелёк" required><button class="btn btn2">Запросить вывод</button><small class="muted">Минимальная сумма вывода — 1000 ₽ в эквиваленте.</small></form></div><div class="notice">Заявки пока только фиксируются в системе. Реальные платежи, автоматическое пополнение и выплаты ещё не подключены. Не отправляй здесь пароли или seed-фразы.</div><h3>История заявок</h3>{wallet_rows}</section></div>
     <section class="box profile-links"><h2>Полезное</h2><a class="profile-link" href="/support">🛟 Поддержка <span>→</span></a><a class="profile-link" href="https://t.me/MaveroSupport" target="_blank" rel="noopener">✉️ Поддержка в Telegram @MaveroSupport <span>→</span></a><a class="profile-link" href="https://t.me/MaveroSite" target="_blank" rel="noopener">📣 Мы в Telegram — @MaveroSite <span>→</span></a><a class="profile-link" href="#promo">🎟 Активировать промокод <span>↓</span></a>{owner_link}<form id="promo" class="promo-activate" method="post" action="/promo/activate"><label>Реферальный промокод</label><div><input name="code" maxlength="32" placeholder="Введи промокод" required><button class="btn">Активировать</button></div></form><a class="btn btn2" href="/logout">Выйти из аккаунта</a></section></div>''')
 
 @app.route("/sell/<game>/<kind>",methods=["GET","POST"])
@@ -596,21 +628,42 @@ def promo_activate():
 @login_required
 def wallet_topup():
     try: amount=float(request.form.get("amount","0"))
-    except: amount=0
+    except (TypeError,ValueError): amount=0
     method=request.form.get("method",""); details=request.form.get("details","").strip()[:180]
-    tx_hash=request.form.get("tx_hash","").strip()
     if amount<=0 or amount>10000000 or method not in ("СБП / RUB","USDT","TON"):
-        flash("Проверь сумму и способ пополнения."); return redirect(url_for("profile"))
-    if method=="TON" and (len(tx_hash)<20 or len(tx_hash)>160 or not re.fullmatch(r"[A-Za-z0-9_\-]+",tx_hash)):
-        flash("Для TON укажи корректный TX hash транзакции."); return redirect(url_for("profile"))
-    c=conn()
-    try:
-        c.execute("INSERT INTO wallet_requests(user_id,request_type,amount,method,details,tx_hash) VALUES(?,?,?,?,?,?)",(session["uid"],"Пополнение",amount,method,details,tx_hash or None))
-        c.commit()
-    except sqlite3.IntegrityError:
-        c.rollback(); c.close(); flash("Этот TX hash уже использован в другой заявке."); return redirect(url_for("profile"))
-    c.close()
-    flash("Заявка создана. Средства будут зачислены только после ручной проверки транзакции."); return redirect(url_for("profile"))
+        flash("Проверь сумму и способ пополнения."); return redirect(url_for("profile")+"#wallet")
+    c=conn(); cur=c.execute("INSERT INTO wallet_requests(user_id,request_type,amount,method,details) VALUES(?,?,?,?,?)",(session["uid"],"Пополнение",amount,method,details))
+    request_id=cur.lastrowid; c.commit(); c.close()
+    return redirect(url_for("wallet_payment",request_id=request_id))
+
+@app.route("/wallet/payment/<int:request_id>")
+@login_required
+def wallet_payment(request_id):
+    c=conn(); row=c.execute("SELECT * FROM wallet_requests WHERE id=? AND user_id=? AND request_type='Пополнение'",(request_id,session["uid"])).fetchone(); c.close()
+    if not row: abort(404)
+    if row["method"]=="СБП / RUB":
+        details=f'''<div class="payment-requisite"><small>Банк</small><b>Т-Банк</b></div><div class="payment-requisite"><small>Номер для перевода по СБП</small><b style="font-size:25px">+7 922 832-16-69</b></div><div class="payment-requisite"><small>Подпись / комментарий к переводу</small><b>За долг</b></div>'''
+        warning='Переводи строго указанную сумму. Перед подтверждением проверь номер и банк в приложении своего банка.'
+    elif row["method"]=="TON":
+        details=f'''<div class="payment-requisite"><small>Сеть</small><b>TON</b></div><div class="payment-requisite"><small>Кошелёк</small><b style="overflow-wrap:anywhere">UQCeeWRoT6Ji0rwJ5TsIfmK-IiwLO5cVeLPAOKXXDYpwkQHp</b></div>'''
+        warning='Отправь сумму в сети TON. После перевода нажми «Я оплатил». Заявку проверит администратор вручную.'
+    else:
+        details='<div class="payment-requisite"><small>Способ оплаты</small><b>USDT — реквизиты уточняются у поддержки</b></div>'
+        warning='Не отправляй средства, пока не получил актуальные реквизиты от поддержки.'
+    return page("Оплата пополнения",f'''<div class="box" style="max-width:680px;margin:25px auto"><div class="eyebrow">MAVERO WALLET</div><h1>Оплата пополнения</h1><p class="muted">Заявка №{row['id']} · {row['method']}</p><div class="wallet-balance">{row['amount']:g} ₽</div><p>Сумма к переводу</p>{details}<div class="notice">{warning}</div><form method="post" action="/wallet/paid/{row['id']}"><button class="btn" style="width:100%;margin-top:16px">Я оплатил</button></form><p><a class="accent" href="/profile#wallet">← Вернуться в профиль</a></p></div>''')
+
+@app.route("/wallet/paid/<int:request_id>",methods=["POST"])
+@login_required
+def wallet_paid(request_id):
+    c=conn(); row=c.execute("SELECT * FROM wallet_requests WHERE id=? AND user_id=? AND request_type='Пополнение'",(request_id,session["uid"])).fetchone()
+    if not row: c.close(); abort(404)
+    if row["status"]!="На рассмотрении": c.close(); flash("Заявка уже обработана."); return redirect(url_for("profile"))
+    marker="Пользователь нажал «Я оплатил»"
+    old=(row["details"] or "").strip()
+    details=(old+" · "+marker).strip(" ·")[:180]
+    c.execute("UPDATE wallet_requests SET details=? WHERE id=?",(details,request_id)); c.commit(); c.close()
+    flash("Отметка об оплате отправлена. Дождись ручной проверки администратором.")
+    return redirect(url_for("profile")+"#wallet")
 
 @app.route("/wallet/withdraw",methods=["POST"])
 @login_required
@@ -657,7 +710,7 @@ def owner_wallet():
         actions=''
         if r["status"]=="На рассмотрении":
             actions=f'<form method="post" action="/owner/wallet/{r['id']}/approve" class="inline-form"><input name="credited_amount" type="number" min="0.01" step="0.01" value="{r['amount']}" required style="max-width:130px"><button class="btn">Подтвердить</button></form><form method="post" action="/owner/wallet/{r['id']}/reject" class="inline-form"><button class="btn btn2">Отклонить</button></form>'
-        items.append(f'''<div class="wallet-row owner-wallet-row"><b>#{r['id']} · {r['request_type']} · {r['amount']:g} ₽</b><span>{r['method']} · {r['status']}</span><small>{r['email']} · user #{r['user_id']} · {r['created']} · {r['details'] or 'Без комментария'} · TX: {r['tx_hash'] or 'не указан'}</small>{actions}</div>''')
+        items.append(f'''<div class="wallet-row owner-wallet-row"><b>#{r['id']} · {r['request_type']} · {r['amount']:g} ₽</b><span>{r['method']} · {r['status']}</span><small>{r['email']} · user #{r['user_id']} · {r['created']} · {r['details'] or 'Без комментария'}</small>{actions}</div>''')
     return page("Заявки кошелька",'<div class="box"><div class="eyebrow">OWNER FINANCE</div><h1>Заявки кошелька</h1><p class="muted">Пополнение начисляется только после ручного подтверждения. Вывод списывает внутренний баланс только после подтверждения.</p>'+(''.join(items) or '<p class="muted">Заявок пока нет.</p>')+'<p><a class="accent" href="/profile">← В профиль</a></p></div>')
 
 @app.route("/owner/wallet/<int:request_id>/<action>",methods=["POST"])
@@ -678,8 +731,6 @@ def owner_wallet_action(request_id,action):
         except (TypeError, ValueError): credited=0
         if credited<=0 or credited>10000000:
             c.rollback(); c.close(); flash("Укажи корректную сумму зачисления."); return redirect(url_for("owner_wallet"))
-        if row["method"]=="TON" and not row["tx_hash"]:
-            c.rollback(); c.close(); flash("Нельзя подтвердить TON-заявку без TX hash."); return redirect(url_for("owner_wallet"))
         c.execute("UPDATE users SET balance=COALESCE(balance,0)+? WHERE id=?",(credited,row["user_id"]))
         c.execute("UPDATE wallet_requests SET credited_amount=? WHERE id=?",(credited,request_id))
     elif row["request_type"]=="Вывод":
@@ -766,7 +817,28 @@ def owner_dashboard():
     c.close()
     tiles=[("👥 Пользователи",f"Всего: {counts['users']}","/owner/users"),("🛍 Модерация объявлений",f"На проверке: {counts['ads']}","/owner/listings"),("🎫 Тикеты поддержки",f"Открытых: {counts['tickets']}","/owner/tickets"),("🚩 Жалобы",f"Новых: {counts['reports']}","/owner/reports"),("💬 Переписки пользователей",f"Всего диалогов: {counts['chats']}","/owner/chats"),("🌐 Общие и игровые чаты", "Просмотр сообщений сообществ", "/owner/community-chats"),("📦 Заказы",f"На рассмотрении: {counts['orders']}","/owner/orders"),("💰 Кошелёк",f"Заявок: {counts['wallet']}","/owner/wallet"),("🎟 Промокоды","Создать и отключать","/owner/promos")]
     cards=''.join(f'<a class="card box" href="{url}"><h2>{title}</h2><p class="muted">{desc}</p><span class="accent">Открыть →</span></a>' for title,desc,url in tiles)
+    cards += '<a class="card box" href="/owner/balance"><h2>➕ Ручное пополнение</h2><p class="muted">Начислить средства пользователю по его ID</p><span class="accent">Открыть →</span></a>'
     return page("Панель владельца",f'<div class="eyebrow">MAVERO OWNER CONTROL</div><h1>Панель владельца</h1><p class="muted">Все инструменты управления собраны здесь. Доступ только у Google-аккаунта владельца.</p><div class="grid">{cards}</div>')
+
+@app.route("/owner/balance",methods=["GET","POST"])
+@owner_required
+def owner_balance():
+    if request.method=="POST":
+        try: public_id=int(request.form.get("public_id","0")); amount=float(request.form.get("amount","0"))
+        except (TypeError,ValueError): public_id=0; amount=0
+        if public_id<=0 or amount<=0 or amount>10000000:
+            flash("Укажи корректный ID и сумму.")
+        else:
+            c=conn(); c.execute("BEGIN IMMEDIATE")
+            user=c.execute("SELECT id,email,nickname FROM users WHERE public_id=?",(public_id,)).fetchone()
+            if user:
+                c.execute("UPDATE users SET balance=COALESCE(balance,0)+? WHERE id=?",(amount,user["id"]))
+                c.execute("INSERT INTO wallet_requests(user_id,request_type,amount,method,details,status,credited_amount) VALUES(?,?,?,?,?,?,?)",(user["id"],"Пополнение","%s" % amount,"Ручное начисление", "Начислено владельцем", "Подтверждено",amount))
+                c.commit(); c.close(); flash(f"Начислено {amount:g} ₽ пользователю #{public_id}.")
+            else:
+                c.rollback(); c.close(); flash("Пользователь с таким публичным ID не найден.")
+        return redirect(url_for("owner_balance"))
+    return page("Ручное пополнение",'<div class="box" style="max-width:620px"><h1>Ручное пополнение баланса</h1><p class="muted">Начисление сразу попадёт на внутренний баланс выбранного пользователя.</p><form method="post"><label>Публичный ID пользователя</label><input name="public_id" type="number" min="1" max="999999" required><label>Сумма, ₽</label><input name="amount" type="number" min="0.01" step="0.01" required><button class="btn">Начислить баланс</button></form><a class="accent" href="/owner/dashboard">← Панель владельца</a></div>')
 
 @app.route("/owner/users")
 @owner_required
