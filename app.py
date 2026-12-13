@@ -335,11 +335,14 @@ def google_callback():
     code=request.args.get("code","")
     state=request.args.get("state","")
     expected=session.pop("google_oauth_state",None)
-    if not code or not expected or not secrets.compare_digest(state,expected):
-        flash("Проверка безопасности Google не пройдена. Попробуйте ещё раз.")
-        return redirect(url_for("login"))
-    next_url=safe_next_url(session.pop("google_oauth_next", None))
-    try:
+        if token_response.status_code >= 400:
+        app.logger.error(
+            "Google token endpoint returned %s: %s",
+            token_response.status_code,
+            token_response.text[:1000]
+        )
+
+    token_response.raise_for_status()
         token_response=requests.post(GOOGLE_TOKEN_URL,data={
             "code":code,"client_id":GOOGLE_CLIENT_ID,
             "client_secret":GOOGLE_CLIENT_SECRET,"redirect_uri":GOOGLE_REDIRECT_URI,
